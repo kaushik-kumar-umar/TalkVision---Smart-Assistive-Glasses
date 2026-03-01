@@ -1,0 +1,690 @@
+#include <WiFi.h>
+#include <SD.h>
+#include <Audio.h> // Ensure you have the required version for playing 8-bit WAV files
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <cstring>
+#define AUDIO_FILE "/Audio.wav" // File to save audio
+#define SCREEN_WIDTH 128  // Width of the OLED screen
+#define SCREEN_HEIGHT 64  // Height of the OLED screen
+#define pin_RECORD_BTN 36
+#define LED 2
+
+// Create the OLED display object
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1); 
+Audio audio_play;
+
+// WiFi credentials
+const char* ssid = "kk";
+const char* password = "12345678";
+
+// Function declarations
+bool I2S_Record_Init();
+bool Record_Start(String filename);
+bool Record_Available(String filename, float* audiolength_sec);
+String SpeechToText_Deepgram(String filename);
+void Deepgram_KeepAlive();
+// void printWords(const String& text);
+
+const unsigned char PROGMEM a[] = {
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x1F, 0x00,
+  0x33, 0x00,
+  0x33, 0x00,
+  0x33, 0x00,
+  0x1F, 0x00,
+  0x03, 0x00,
+  0x33, 0x00,
+  0x1F, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00
+};
+
+const unsigned char PROGMEM b[] = {
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x3E, 0x00,
+  0x33, 0x00,
+  0x33, 0x00,
+  0x33, 0x00,
+  0x33, 0x00,
+  0x33, 0x00,
+  0x33, 0x00,
+  0x3E, 0x00,
+  0x30, 0x00,
+  0x30, 0x00,
+  0x30, 0x00
+};
+
+const unsigned char PROGMEM c[] = {
+  0x00, 0x00, // Row 16:
+  0x00, 0x00, // Row 15:
+  0x00, 0x00, // Row 14:
+  0x00, 0x00, // Row 13:
+  0x00, 0x00, // Row 12:
+  0x00, 0x00, // Row 11:
+  0x0E, 0x00, // Row 10: **** 
+  0x11, 0x00, // Row 9: *    
+  0x10, 0x00, // Row 8: *    
+  0x10, 0x00, // Row 7: *    
+  0x11, 0x00, // Row 6: *    
+  0x0E, 0x00, // Row 5: **** 
+  0x00, 0x00, // Row 4:
+  0x00, 0x00, // Row 3:
+  0x00, 0x00, // Row 2:
+  0x00, 0x00 // Row 1:
+};
+
+const unsigned char PROGMEM d[] = {
+0x00, 0x00, // Row 16:
+  0x00, 0x00, // Row 15:
+  0x00, 0x00, // Row 14:
+  0x1D, 0x00, // Row 13:
+  0x23, 0x00, // Row 12: *
+  0x41, 0x00, // Row 11: *
+  0x41, 0x00, // Row 10: *****
+  0x41, 0x00, // Row 9: * *
+  0x23, 0x00, // Row 8: * *
+  0x1D, 0x00, // Row 7: * *
+  0x01, 0x00, // Row 6: * *
+  0x01, 0x00, // Row 5: * *
+  0x00, 0x00, // Row 4: *****
+  0x00, 0x00, // Row 3:
+  0x00, 0x00, // Row 2:
+  0x00, 0x00
+};
+
+const unsigned char PROGMEM e[] = {
+0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x0F, 0x00, // *****
+  0x10, 0x00, // *
+  0x1F, 0x00, // ******
+  0x11, 0x00, // * *
+  0x0E, 0x00, // ****
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+  0x00, 0x00,
+};
+
+const unsigned char f[] = {
+0x00, 0x00, // Row 1 (no change, all bits are 0)
+0x00, 0x00, // Row 2 (no change, all bits are 0)
+0x00, 0x00, // Row 3 (no change, all bits are 0)
+0x00, 0x00, // Row 4 (no change, all bits are 0)
+0x10, 0x00, // Row 5: 00001000 flipped to 00010000
+0x10, 0x00, // Row 6: 00001000 flipped to 00010000
+0x10, 0x00, // Row 7: 00001000 flipped to 00010000
+0x1F, 0x00, // Row 8: 11111000 flipped to 00011111
+0x10, 0x00, // Row 9: 00001000 flipped to 00010000
+0x10, 0x00, // Row 10: 00001000 flipped to 00010000
+0x10, 0x00, // Row 11: 00001000 flipped to 00010000
+0x0E, 0x00, // Row 12: 01110000 flipped to 00001110
+0x00, 0x00, // Row 13 (no change, all bits are 0)
+0x00, 0x00, // Row 14 (no change, all bits are 0)
+0x00, 0x00, // Row 15 (no change, all bits are 0)
+0x00, 0x00  // Row 16 (no change, all bits are 0)
+};
+
+const unsigned char PROGMEM g[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x1E, 0x00, //  *****
+  0x01, 0x00, //        *
+  0x0F, 0x00, //   ****
+  0x11, 0x00, //  *   *
+  0x11, 0x00, //  *   *
+  0x11, 0x00, //  *   *
+  0x0E, 0x00, //   ***
+  0x00, 0x00  //   
+};
+
+
+const unsigned char PROGMEM h[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x11, 0x00, //  *   *
+  0x11, 0x00, //  *   *
+  0x11, 0x00, //  *   *
+  0x1F, 0x00, //  *****
+  0x10, 0x00, //  *
+  0x10, 0x00, //  *
+  0x10, 0x00, //  *
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00  //   
+};
+
+const unsigned char PROGMEM i[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00,
+  0x01, 0x00, //        *
+  0x01, 0x00, //        *
+  0x01, 0x00,
+  0x00, 0x00,
+  0x01, 0x00,
+  0x00, 0x00, //   
+  0x00, 0x00,
+};
+
+const unsigned char PROGMEM j[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x0F, 0x00, //   ****
+  0x01, 0x00, //        *
+  0x01, 0x00, //        *
+  0x01, 0x00, //        *
+  0x00, 0x10, //       *
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00  //   
+};
+
+const unsigned char PROGMEM k[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x11, 0x00, //  *   *
+  0x12, 0x00, //  *  *
+  0x14, 0x00, //  * *
+  0x18, 0x00, //  **
+  0x14, 0x00, //  * *
+  0x12, 0x00, //  *  *
+  0x11, 0x00, //  *   *
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00  //   
+};
+
+const unsigned char PROGMEM l[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x10, //       *
+  0x00, 0x10, //       *
+  0x00, 0x10, //       *
+  0x00, 0x10, //       *
+  0x00, 0x10, //       *
+  0x00, 0x10, //       *
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00  //   
+};
+
+const unsigned char PROGMEM m[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00,
+  0x11, 0x00, //  *    *
+  0x11, 0x00, //  *    *
+  0x11, 0x00,
+  0x15, 0x00,
+  0x1B, 0x00, 
+  0x11, 0x00,
+  0x00, 0x00, //   
+  0x00, 0x00,
+};
+const unsigned char PROGMEM n[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x11, 0x00, //  *    *
+  0x13, 0x00, //  *  ** *
+  0x15, 0x00, //  * *  *
+  0x11, 0x00, //  *    *
+  0x11, 0x00, //  *    *
+  0x11, 0x00, //  *    *
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00  //   
+};
+
+
+
+const unsigned char PROGMEM o[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x0E, 0x00, //   ****
+  0x11, 0x00, //  *    *
+  0x11, 0x00, //  *    *
+  0x11, 0x00, //  *    *
+  0x0E, 0x00, //   ****
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00  //   
+};
+
+const unsigned char PROGMEM p[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00,
+  0x10, 0x00, //  *
+  0x10, 0x00, //  *
+  0x10, 0x00,
+  0x1E, 0x00,
+  0x11, 0x00, //  *   *
+  0x11, 0x00,
+  0x1E, 0x00,
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00,
+};
+
+const unsigned char PROGMEM q[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x01, 0x00, //        *
+  0x01, 0x00, //        *
+  0x0E, 0x00, //   ****
+  0x11, 0x00, //  *    *
+  0x11, 0x00, //  *    *
+  0x11, 0x00, //  *    *
+  0x0E, 0x00, //   ****
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00  //   
+};
+
+const unsigned char PROGMEM r[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x10, 0x00, //  *
+  0x10, 0x00, //  *
+  0x10, 0x00, //  *
+  0x11, 0x00, //  *   *
+  0x1E, 0x00, //  *****
+  0x10, 0x00, //  *
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00  //  
+};
+
+const unsigned char PROGMEM s[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x0E, 0x00, //   ***
+  0x11, 0x00, //        *
+  0x01, 0x00, //  *   *
+  0x0E, 0x00, //   ***
+  0x10, 0x00, //  *
+  0x11, 0x00, //  *   *
+  0x0E, 0x00,  //   ***
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00  // 
+};
+
+
+const unsigned char PROGMEM t[] = {
+  0x00, 0x00, // Row 16:
+  0x00, 0x00, // Row 15:
+  0x00, 0x00, // Row 14:
+  0x00, 0x00, // Row 13:
+  0x0E, 0x00, // Row 12: ****
+  0x10, 0x00, // Row 11: *
+  0x10, 0x00, // Row 10: *
+  0x1F, 0x00, // Row 9: *********
+  0x10, 0x00, // Row 8: *
+  0x10, 0x00, // Row 7: *
+  0x10, 0x00, // Row 6: *
+  0x00, 0x00, // Row 5:
+  0x00, 0x00, // Row 4:
+  0x00, 0x00, // Row 3:
+  0x00, 0x00, // Row 2:
+  0x00, 0x00 // Row 1:
+};
+
+const unsigned char PROGMEM u[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x1E, 0x00, //  *****
+  0x11, 0x00, //  *   *
+  0x11, 0x00, //  *
+  0x11, 0x00, //  *
+  0x11, 0x00, //  *
+  0x11, 0x00, //  *
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00  //  
+};
+
+const unsigned char PROGMEM v[] = {
+  0x00, 0x00, // Row 15:
+0x00, 0x00, // Row 14:
+0x00, 0x00, // Row 13:
+0x00, 0x00, // Row 12:
+0x04, 0x00, // Row 11: *     
+0x0A, 0x00, // Row 10: * *   
+0x11, 0x00, // Row 9: * *  
+0x11, 0x00, // Row 8: * *  
+0x11, 0x00, // Row 7: * *  
+0x11, 0x00, // Row 6: * *  
+0x00, 0x00, // Row 5:
+0x00, 0x00, // Row 4:
+0x00, 0x00, // Row 3:
+0x00, 0x00, // Row 2:
+0x00, 0x00 // Row 1:       
+};
+
+const unsigned char PROGMEM w[] = {
+0x00, 0x00, // Row 15:
+0x00, 0x00, // Row 14:
+0x00, 0x00, // Row 13:
+0x00, 0x00, // Row 12:
+0x0A, 0x00, // Row 11: * *   
+0x1F, 0x00, // Row 10: *********   
+0x11, 0x00, // Row 9: * *  
+0x11, 0x00, // Row 8: * *  
+0x11, 0x00, // Row 7: * *  
+0x11, 0x00, // Row 6: * *  
+0x00, 0x00, // Row 5:
+0x00, 0x00, // Row 4:
+0x00, 0x00, // Row 3:
+0x00, 0x00, // Row 2:
+0x00, 0x00 // Row 1: 
+};
+
+const unsigned char PROGMEM x[] = {
+ 0x00, 0x00, // Row 15:
+0x00, 0x00, // Row 14:
+0x00, 0x00, // Row 13:
+0x00, 0x00, // Row 12:
+0x11, 0x00, // Row 11: * *  
+0x0A, 0x00, // Row 10: * *   
+0x04, 0x00, // Row 9: *     
+0x0A, 0x00, // Row 8: * *   
+0x11, 0x00, // Row 7: * *  
+0x11, 0x00, // Row 6: * *  
+0x00, 0x00, // Row 5:
+0x00, 0x00, // Row 4:
+0x00, 0x00, // Row 3:
+0x00, 0x00, // Row 2:
+0x00, 0x00 // Row 1:       
+};
+
+const unsigned char PROGMEM y[] = {
+ 0x00, 0x00, // Row 15:
+0x00, 0x00, // Row 14:
+0x00, 0x00, // Row 13:
+0x08, 0x00, // Row 12: *       
+0x04, 0x00, // Row 11: *     
+0x04, 0x00, // Row 10: *     
+0x04, 0x00, // Row 9: *     
+0x0A, 0x00, // Row 8: * *   
+0x11, 0x00, // Row 7: * *  
+0x11, 0x00, // Row 6: * *  
+0x00, 0x00, // Row 5:
+0x00, 0x00, // Row 4:
+0x00, 0x00, // Row 3:
+0x00, 0x00, // Row 2:
+0x00, 0x00 // Row 1:    
+};
+
+const unsigned char PROGMEM z[] = {
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x1F, 0x00, //  *****
+  0x10, 0x00, //  *
+  0x08, 0x00, //    *
+  0x04, 0x00, //     *
+  0x02, 0x00, //      *
+  0x1F, 0x00, //  *****
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00, //   
+  0x00, 0x00  //   
+};
+
+
+void drawScaledBitmap(const unsigned char *bitmap, int width, int height, int scale, int xOffset, int yOffset) {
+  for (int y = 0; y < height; y++) {
+    for (int x = 0; x < width; x++) {
+      // Check if the bit is set
+      if (pgm_read_byte(bitmap + (y * 2 + (x / 8))) & (0x80 >> (x % 8))) {
+        // Draw the pixel at the scaled position
+        display.fillRect(xOffset + x * scale, yOffset + y * scale, scale, scale, WHITE);
+      }
+    }
+  }
+}
+void setup() {
+    Serial.begin(115200);
+    Serial.setTimeout(100);
+
+    // Pin assignments
+    pinMode(LED, OUTPUT);
+    pinMode(pin_RECORD_BTN, INPUT); // use INPUT_PULLUP if no external Pull-Up connected
+
+    // Connecting to WiFi
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(ssid, password);
+    Serial.print("Connecting WLAN ");
+    while (WiFi.status() != WL_CONNECTED) {
+        Serial.print(".");
+        delay(500);
+    }
+    Serial.println(". Done, device connected.");
+    digitalWrite(LED, LOW);
+
+    // Initialize SD card
+    if (!SD.begin()) {
+        Serial.println("ERROR - SD Card initialization failed!");
+        return;
+    }
+
+    // Initialize I2S Recording Services
+    I2S_Record_Init();
+
+    // Initialize OLED Display
+    Wire.begin(21, 15); // Custom I2C pins
+    if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+        Serial.println(F("SSD1306 allocation failed"));
+        for (;;);
+    }
+    display.clearDisplay();
+    // display.setTextSize(2);
+    // display.setTextColor(SSD1306_WHITE);
+    // display.display();
+    const unsigned char* bitmaps[] = {
+    a,
+    b,
+    c,
+    d,
+    e,
+    f,
+    g,
+    h,
+    i,
+    j,
+    k,
+    l,
+    m,
+    n,
+    o,
+    p,
+    q,
+    r,
+    s,
+    t,
+    u,
+    v,
+    w,
+    x,
+    y,
+    z
+};
+
+    // Initial message
+    Serial.println("> HOLD button for recording AUDIO .. RELEASE button for REPLAY & Deepgram transcription");
+}
+
+void loop() {
+    if (digitalRead(pin_RECORD_BTN) == LOW) {  // Start recording
+        digitalWrite(LED, HIGH);
+        delay(30); // Debounce
+
+        // Start Recording
+        Record_Start(AUDIO_FILE);
+    }
+
+    if (digitalRead(pin_RECORD_BTN) == HIGH) {  // Button released
+        digitalWrite(LED, LOW);
+        float recorded_seconds;
+        if (Record_Available(AUDIO_FILE, &recorded_seconds)) {
+            if (recorded_seconds > 0.4) { // Ignore very short recordings
+
+                // Transcribe using Deepgram
+                digitalWrite(LED, HIGH);
+                String transcription = SpeechToText_Deepgram(AUDIO_FILE);
+                digitalWrite(LED, LOW);
+
+                // Display transcription on OLED
+                Serial.println(transcription);
+                // printWords(transcription.c_str());
+                
+            }
+        }
+    }
+
+    if (digitalRead(pin_RECORD_BTN) == HIGH && !audio_play.isRunning()) {
+        static uint32_t millis_ping_before;
+        if (millis() > (millis_ping_before + 5000)) {
+            millis_ping_before = millis();
+            digitalWrite(LED, HIGH);  // Short LED OFF means reconnecting server
+            Deepgram_KeepAlive();
+        }
+    }
+}
+
+void printWords(const char* text) {
+    char* disword;
+    char* messageCopy = strdup(text); // Create a mutable copy of the string
+
+    // Split the string into words using space as the delimiter
+    disword = strtok(messageCopy, " ");
+    
+    while (disword != nullptr) {
+        Serial.println(disword);
+        display.clearDisplay();
+        int x = 20; // Start from the left edge of the screen
+        int y = 20; 
+        for (int i = 0; disword[i] != '\0'; i++) {
+        // Check if the character is not a space
+        if (disword[i] != ' ') {
+            Serial.println(disword[i]); // Print the character to the Serial Monitor
+            // display.clearDisplay();   // Clear the display buffer
+
+            // Set text properties
+            display.setTextSize(2);       // Text size: 2 times the normal size
+            display.setTextColor(SSD1306_WHITE); // Set text color to white
+            
+            // Center the text on the screen
+            // int x = (SCREEN_WIDTH - (6 * 2)) / 2; // Calculate X position based on text size
+            display.setCursor(x,y);             // Set cursor position
+            display.println(disword[i]); // Print the character
+            display.display();  
+            x += 12;       // Update the display
+            delay(500);             // Wait for 1 second before printing the next character
+        }
+    }
+    // Set text properties
+        // display.setTextSize(2);      // Text size: 2 times the normal size
+        // display.setTextColor(SSD1306_WHITE); // Set text color to white
+        // display.setCursor(40,20);
+        // display.println(disword);
+        // display.display();// Print the word
+        // delay(1000);    
+        disword = strtok(nullptr, " ");      // Wait for 1 second before printing the next word
+         // Get the next word
+    }
+    
+    free(messageCopy); // Free the allocated memory
+
+
+    
+}
